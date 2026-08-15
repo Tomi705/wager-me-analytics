@@ -1,0 +1,115 @@
+// Simplified, purpose-built schema for this case study.
+//
+// wager-me's real production schema has 24 models — friend groups, leagues,
+// notifications, achievements, full shot-by-shot geospatial scoring via
+// PostGIS. None of that is relevant to the five questions this case study
+// answers, so this schema keeps only what those questions touch: who
+// signed up (and how), what rounds/competitions happened, what they staked,
+// who won, and the raw analytics events the app would emit along the way.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  displayName  String
+  createdAt    DateTime @default(now())
+
+  // How this user arrived. "invite" means their first touch with the app was
+  // joining a round someone else created and shared an invite link for —
+  // that's the actual growth loop wager-me has (round invites, not a
+  // generic "invite a friend to the app" flow). See sql/02_invite_virality.sql.
+  signupSource String  // "organic" | "invite"
+  referredById String?
+
+  xp    Int @default(0)
+  wins  Int @default(0)
+  losses Int @default(0)
+
+  roundsCreated GolfRound[]       @relation("RoundCreator")
+  roundPlayers  GolfRoundPlayer[]
+  rivalriesA    Rivalry[]         @relation("RivalA")
+  rivalriesB    Rivalry[]         @relation("RivalB")
+}
+
+model GolfCourse {
+  id     String @id @default(cuid())
+  name   String
+  rounds GolfRound[]
+}
+
+model GolfRound {
+  id         String   @id @default(cuid())
+  courseId   String
+  creatorId  String
+  teeTime    DateTime
+  status     String   // "completed" | "abandoned" — abandoned = started, no result ever recorded
+  inviteCode String   @unique @default(cuid())
+
+  course       GolfCourse  @relation(fields: [courseId], references: [id])
+  creator      User        @relation("RoundCreator", fields: [creatorId], references: [id])
+  players      GolfRoundPlayer[]
+  competitions Competition[]
+}
+
+model GolfRoundPlayer {
+  id      String @id @default(cuid())
+  roundId String
+  userId  String
+
+  round GolfRound @relation(fields: [roundId], references: [id])
+  user  User      @relation(fields: [userId], references: [id])
+
+  @@unique([roundId, userId])
+}
+
+model Competition {
+  id          String   @id @default(cuid())
+  roundId     String
+  type        String   // head_to_head | lowest_score | skins | closest_to_pin
+  status      String   // "completed" | "abandoned"
+  // Stake. "cash" is a virtual/demo wallet stake in the real app, never real
+  // money. stakeAmount is cents when stakeType === "cash", an XP count when
+  // "xp", 0 for bragging_rights.
+  stakeType   String   // xp | cash | bragging_rights
+  stakeAmount Int      @default(0)
+
+  round  GolfRound          @relation(fields: [roundId], references: [id])
+  result CompetitionResult?
+}
+
+model CompetitionResult {
+  id            String @id @default(cuid())
+  competitionId String @unique
+  winnerId      String?
+
+  competition Competition @relation(fields: [competitionId], references: [id])
+}
+
+model Rivalry {
+  id    String @id @default(cuid())
+  aId   String
+  bId   String
+  aWins Int    @default(0)
+  bWins Int    @default(0)
+
+  a User @relation("RivalA", fields: [aId], references: [id])
+  b User @relation("RivalB", fields: [bId], references: [id])
+
+  @@unique([aId, bId])
+}
+
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  event     String   // signup_started | signup_completed | invite_accepted | round_created | round_joined | round_completed | competition_completed
+  propsJson String   @default("{}")
+  createdAt DateTime @default(now())
+}
